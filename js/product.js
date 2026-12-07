@@ -112,6 +112,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (error) throw error;
 
+        if (product && product.active === false) {
+            const loader = document.getElementById('loader');
+            if (loader) loader.classList.remove('active');
+            if (productNameEl) productNameEl.textContent = 'Product Unavailable';
+            const mainEl = document.getElementById('single-product') || document.querySelector('main');
+            if (mainEl) {
+                mainEl.style.display = 'block';
+                mainEl.innerHTML = `<div style="text-align:center;padding:6rem 1.5rem;">
+                    <h2 style="text-transform:uppercase;letter-spacing:0.12em;margin-bottom:1rem;">Product Unavailable</h2>
+                    <p style="color:var(--text-muted);margin-bottom:1.5rem;">This item is currently hidden or out of season.</p>
+                    <a href="/shop" class="dg-btn dg-btn--primary">Back to Shop</a>
+                </div>`;
+            }
+            return;
+        }
+
         // Hide old loader, show product wrapper
         const loader = document.getElementById('loader');
         if (loader) loader.classList.remove('active');

@@ -260,8 +260,54 @@ window.updateCartBadge = updateCartBadge;
 window.getCart = getCart;
 window.setCart = setCart;
 
+// ── Christmas Navbar Decoration ──
+function initChristmasNavbar() {
+    const nav = document.getElementById('nav') || document.querySelector('.dg-nav');
+    if (!nav || nav.querySelector('.dg-xmas-lights')) return;
+
+    // 1. Twinkling Christmas string lights along top edge of navbar (round bulbs at all widths)
+    const bulbClasses = ['red', 'green', 'gold', 'ice', 'red', 'gold', 'green', 'white'];
+    const bulbCount = 22;
+    let bulbsHTML = '';
+    for (let i = 0; i < bulbCount; i++) {
+        const variant = bulbClasses[i % bulbClasses.length];
+        const delay = ((i % 4) * 0.45).toFixed(2);
+        const drop = (i % 3 === 1) ? 4 : (i % 3 === 2 ? 2 : 0);
+        bulbsHTML += `<span class="dg-xmas-bulb dg-xmas-bulb--${variant}" style="--twinkle-delay:${delay}s; --bulb-drop:${drop}px;"></span>`;
+    }
+
+    const lights = document.createElement('div');
+    lights.className = 'dg-xmas-lights';
+    lights.setAttribute('aria-hidden', 'true');
+    lights.innerHTML = `
+        <svg class="dg-xmas-wire" viewBox="0 0 1200 10" preserveAspectRatio="none" fill="none">
+            <path d="M0 2 Q 150 9 300 3 T 600 3 T 900 3 T 1200 2" stroke="#1b4332" stroke-width="1.4" opacity="0.85"/>
+        </svg>
+        <div class="dg-xmas-bulbs">${bulbsHTML}</div>
+    `;
+    nav.prepend(lights);
+
+    // 2. Mini Santa hat perched on the DROGLA logo
+    const logo = nav.querySelector('.dg-logo');
+    if (logo && !logo.querySelector('.dg-xmas-hat')) {
+        const hat = document.createElement('span');
+        hat.className = 'dg-xmas-hat';
+        hat.setAttribute('aria-hidden', 'true');
+        hat.innerHTML = `
+            <svg viewBox="0 0 28 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M5 17C6 9 12 4 21 5C18 8 18 12 20 16H5Z" fill="#c81e1e"/>
+                <path d="M20 5C23 6 24 9 23 11" stroke="#c81e1e" stroke-width="2.6" stroke-linecap="round"/>
+                <circle cx="24" cy="11.5" r="2.4" fill="#ffffff" stroke="#e5e7eb" stroke-width="0.6"/>
+                <rect x="3.5" y="15.2" width="17.5" height="4.2" rx="2.1" fill="#ffffff" stroke="#e5e7eb" stroke-width="0.6"/>
+            </svg>
+        `;
+        logo.appendChild(hat);
+    }
+}
+
 // ── DOM Initialization ──
 document.addEventListener('DOMContentLoaded', () => {
+    initChristmasNavbar();
     updateCartBadge();
     initCartDrawer();
 

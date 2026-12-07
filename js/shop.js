@@ -319,18 +319,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         const { data: products, error } = await supabase
             .from('products')
             .select('*')
+            .or('active.is.null,active.eq.true')
             .order('created_at', { ascending: false });
 
         if (error) throw error;
 
-        // Clear skeleton, store data, render
+        // Clear skeleton, filter out any hidden products (active === false), render
         grid.innerHTML = '';
-        allProducts    = products || [];
+        allProducts    = (products || []).filter(p => p.active !== false);
 
         if (allProducts.length === 0) {
             grid.innerHTML = `<p style="color:var(--text-muted);font-size:0.9rem;">
                 Collection is currently empty.
             </p>`;
+            const countEl = document.getElementById('product-count-label');
+            if (countEl) countEl.textContent = '0 PRODUCTS';
             return;
         }
 
