@@ -32,33 +32,48 @@ const SPREADSHEET_ID = 'YOUR_SPREADSHEET_ID_HERE';
 
 const SHEET_NAME = 'Leads';         // Tab name inside the sheet
 const SENDER_NAME = 'DROGLA';       // Sender name on the email
+const DISCOUNT_CODE = 'DROGLA15';   // Authoritative server-side discount code
 // ──────────────────────────────────────────────────────────────────
+
+function sanitizeSheetCell(val) {
+  const s = String(val || '').trim().slice(0, 120);
+  return /^[=+\-@]/.test(s) ? "'" + s : s;
+}
 
 // ── Main entry point — handles POST from website ──────────────────
 function doPost(e) {
   try {
-    const params = e.parameter;
-    const email       = (params.email        || '').trim().toLowerCase();
-    const phone       = (params.phone        || '').trim();
-    const smsConsent  = (params.sms_consent  || 'no').trim();
-    const code        = (params.discount_code|| 'DROGLA15').trim();
-    const source      = (params.source       || 'popup').trim();
-    const timestamp   = (params.timestamp    || new Date().toISOString()).trim();
+    const cache = CacheService.getScriptCache();
+    const minuteKey = 'rl_' + Math.floor(Date.now() / 60000);
+    const hits = parseInt(cache.get(minuteKey) || '0', 10);
+    if (hits >= 30) {
+      return jsonResponse({ status: 'error', message: 'Too many requests' });
+    }
+    cache.put(minuteKey, String(hits + 1), 65);
 
-    if (!email) {
-      return jsonResponse({ status: 'error', message: 'No email provided' });
+    const params = (e && e.parameter) ? e.parameter : {};
+    const email       = String(params.email       || '').trim().toLowerCase().slice(0, 150);
+    const phone       = sanitizeSheetCell(params.phone || '');
+    const smsConsent  = params.sms_consent === 'yes' ? 'yes' : 'no';
+    const source      = sanitizeSheetCell(params.source || 'popup');
+    const timestamp   = new Date().toISOString();
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return jsonResponse({ status: 'error', message: 'Invalid email address' });
     }
 
-    // 1. Store in Google Sheet
-    appendToSheet(email, phone, smsConsent, code, source, timestamp);
+    // 1. Store in Google Sheet (returns true only when newly inserted)
+    const inserted = appendToSheet(email, phone, smsConsent, DISCOUNT_CODE, source, timestamp);
 
-    // 2. Send discount email
-    sendDiscountEmail(email, code);
+    // 2. Send discount email only on new signups to prevent mail quota abuse
+    if (inserted) {
+      sendDiscountEmail(email, DISCOUNT_CODE);
+    }
 
     return jsonResponse({ status: 'ok', message: 'Success' });
   } catch (err) {
     console.error('doPost error:', err);
-    return jsonResponse({ status: 'error', message: err.toString() });
+    return jsonResponse({ status: 'error', message: 'Request could not be processed' });
   }
 }
 
@@ -107,8 +122,9 @@ function appendToSheet(email, phone, smsConsent, code, source, timestamp) {
 
   if (!isDuplicate) {
     sheet.appendRow([timestamp, email, phone, smsConsent, code, source]);
+    return true;
   }
-  // Even if duplicate, we still re-send the email (they might have missed it)
+  return false;
 }
 
 // ── Send discount code email ───────────────────────────────────────

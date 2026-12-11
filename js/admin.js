@@ -2198,16 +2198,40 @@ window.viewOrder = async function (id) {
     itemsHtml = `<p style="color:var(--text-muted);font-size:0.78rem;">Order items breakdown stored in checkout details.</p>`;
   }
 
-  // Payment proof image section
-  let proofHtml = '';
+  // Payment proof image section (supports private signed URLs & legacy public URLs safely)
+  let resolvedProofUrl = '';
   if (proofUrl) {
+    if (proofUrl.startsWith('payment-proofs/')) {
+      const proofFilePath = proofUrl.replace(/^payment-proofs\//, '');
+      try {
+        const { data: signedData } = await supabase.storage
+          .from('payment-proofs')
+          .createSignedUrl(proofFilePath, 3600);
+        if (signedData && signedData.signedUrl) {
+          resolvedProofUrl = signedData.signedUrl;
+        }
+      } catch (err) {}
+    } else if (/^https:\/\//i.test(proofUrl)) {
+      resolvedProofUrl = proofUrl;
+    }
+  }
+
+  let proofHtml = '';
+  if (resolvedProofUrl) {
+    const safeProofUrl = escapeHtml(resolvedProofUrl);
     proofHtml = `
       <div style="margin-top:1.2rem; background:var(--bg-secondary); padding:1rem; border-radius:var(--radius-sm); border:1px solid var(--border-color);">
         <strong style="display:block; margin-bottom:0.5rem; color:var(--burgundy);">📸 Transfer Proof Screenshot (Vodafone Cash / InstaPay):</strong>
-        <a href="${proofUrl}" target="_blank" title="Click to view full image">
-          <img src="${proofUrl}" alt="Transfer Proof" style="max-width:100%; max-height:260px; object-fit:contain; border-radius:6px; border:1px solid var(--border-subtle); display:block;"/>
+        <a href="${safeProofUrl}" target="_blank" rel="noopener noreferrer" title="Click to view full image">
+          <img src="${safeProofUrl}" alt="Transfer Proof" style="max-width:100%; max-height:260px; object-fit:contain; border-radius:6px; border:1px solid var(--border-subtle); display:block;"/>
         </a>
-        <a href="${proofUrl}" target="_blank" style="font-size:0.72rem; color:var(--burgundy); text-decoration:underline; display:inline-block; margin-top:0.4rem;">Open original high-res image ↗</a>
+        <a href="${safeProofUrl}" target="_blank" rel="noopener noreferrer" style="font-size:0.72rem; color:var(--burgundy); text-decoration:underline; display:inline-block; margin-top:0.4rem;">Open original high-res image ↗</a>
+      </div>
+    `;
+  } else if (proofUrl) {
+    proofHtml = `
+      <div style="margin-top:1.2rem; background:var(--bg-secondary); padding:1rem; border-radius:var(--radius-sm); border:1px solid var(--border-color); font-size:0.78rem; color:var(--text-muted);">
+        📸 Transfer proof attached (${escapeHtml(proofUrl)}), but signed URL could not be generated.
       </div>
     `;
   }

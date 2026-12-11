@@ -333,164 +333,96 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
 
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            msg.innerText = "Please enter a valid email address.";
+            msg.style.color = '#ff4444';
+            msg.style.display = 'block';
+            isSubmitting = false;
+            btn.disabled = false;
+            btn.innerText = 'Place Order';
+            return;
+        }
+
         try {
             // ─────────────────────────────────────────────────────────────────
-            // 1. AUTHORITATIVE PRICE VERIFICATION FROM SUPABASE
+            // 1. CLIENT PRE-CHECK & CART SANITIZATION
             // ─────────────────────────────────────────────────────────────────
-            const productIds = cart.map(i => i.id).filter(Boolean);
-            if (productIds.length === 0) {
+            const validItems = cart
+                .filter(i => i && i.id)
+                .map(i => ({
+                    product_id: String(i.id),
+                    quantity: Math.min(50, Math.max(1, parseInt(i.quantity, 10) || 1)),
+                    size: String(i.size || 'M').slice(0, 20),
+                    color: i.color ? String(i.color).slice(0, 30) : ''
+                }));
+
+            if (validItems.length === 0) {
                 throw new Error("Your cart is empty or contains invalid items.");
             }
 
-            const { data: dbProducts, error: dbProdError } = await supabase
-                .from('products')
-                .select('id, name, price, active, size')
-                .in('id', productIds);
-
-            if (dbProdError) throw dbProdError;
-            if (!dbProducts || dbProducts.length === 0) {
-                throw new Error("Unable to verify products in catalog.");
-            }
-
-            const productMap = new Map();
-            dbProducts.forEach(p => productMap.set(String(p.id), p));
-
-            // Verify each cart item with authoritative database price
-            let authoritativeSubtotal = 0;
-            let verifiedTotalQty = 0;
-            const verifiedOrderItems = [];
-
-            for (const item of cart) {
-                const dbProduct = productMap.get(String(item.id));
-                if (!dbProduct) {
-                    throw new Error(`Product "${item.name}" is no longer available.`);
-                }
-                if (dbProduct.active === false) {
-                    throw new Error(`Product "${dbProduct.name}" is currently inactive.`);
-                }
-
-                const authoritativePrice = Math.max(0, parseFloat(dbProduct.price) || 0);
-                const validQuantity = Math.min(50, Math.max(1, parseInt(item.quantity, 10) || 1));
-
-                authoritativeSubtotal += authoritativePrice * validQuantity;
-                verifiedTotalQty += validQuantity;
-
-                verifiedOrderItems.push({
-                    product_id: dbProduct.id,
-                    product_name: dbProduct.name,
-                    quantity: validQuantity,
-                    price: authoritativePrice,
-                    size: String(item.size || 'M').slice(0, 20),
-                    color: item.color ? String(item.color).slice(0, 30) : ''
-                });
-            }
-
-            // Calculate authoritative bundle discount
-            let authTargetPrice = authoritativeSubtotal;
-            let authDiscountLabelText = '';
-            if (verifiedTotalQty === 2) {
-                authTargetPrice = 1200;
-                authDiscountLabelText = 'Bundle Offer (2 for 1200 EGP)';
-            } else if (verifiedTotalQty === 3) {
-                authTargetPrice = 1600;
-                authDiscountLabelText = 'Bundle Offer (3 for 1600 EGP)';
-            } else if (verifiedTotalQty === 4) {
-                authTargetPrice = 2000;
-                authDiscountLabelText = 'Bundle Offer (4 for 2000 EGP)';
-            } else if (verifiedTotalQty > 4) {
-                authTargetPrice = 2000 + ((verifiedTotalQty - 4) * 500);
-                authDiscountLabelText = `Bundle Offer (${verifiedTotalQty} items for ${authTargetPrice} EGP)`;
-            }
-
-            const authDiscountAmount = Math.max(0, authoritativeSubtotal - authTargetPrice);
-            const authSubtotalAfterDiscount = authoritativeSubtotal - authDiscountAmount;
-
-            // Calculate authoritative shipping cost
-            let authShippingCost = currentShippingCost;
-            if (authSubtotalAfterDiscount >= 1500) {
-                authShippingCost = 0;
-            }
-
-            const authoritativeGrandTotal = Math.max(0, authSubtotalAfterDiscount + authShippingCost);
-
             const senderPhone = (document.getElementById('c-sender-phone')?.value || '').trim();
             const paymentMethod = paymentSelect ? paymentSelect.value : 'Cash on Delivery';
-            const itemsMeta = verifiedOrderItems.map(it => `${it.product_name} | Size: ${it.size || 'Standard'} | Color: ${it.color || 'Standard'} | Qty: ${it.quantity} | Price: ${it.price}`).join(' ;; ');
-            const fullAddress = `${govName} - ${rawAddress} (Phone: ${phone}) [Payment: ${paymentMethod}${senderPhone ? ', From: ' + senderPhone : ''}] [Items: ${itemsMeta}]`;
 
             // ─────────────────────────────────────────────────────────────────
-            // 2. SECURE PROOF UPLOAD
+            // 2. SECURE PRIVATE PROOF UPLOAD (payment-proofs bucket)
             // ─────────────────────────────────────────────────────────────────
-            let proofUrl = '';
+            let proofPath = '';
             if (proofFile && (paymentMethod === 'Vodafone Cash' || paymentMethod === 'InstaPay')) {
-                const rawExt = proofFile.name.split('.').pop() || 'jpg';
-                const fileExt = rawExt.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4);
+                const rawExt = (proofFile.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+                const fileExt = ['jpg', 'jpeg', 'png', 'webp'].includes(rawExt) ? rawExt : 'jpg';
                 const randomHash = Math.random().toString(36).substring(2, 9);
                 const fileName = `proof-${Date.now()}-${randomHash}.${fileExt}`;
 
-                const { data: uploadData, error: uploadError } = await supabase.storage
-                    .from('product-images')
+                const { error: uploadError } = await supabase.storage
+                    .from('payment-proofs')
                     .upload(fileName, proofFile, {
                         contentType: proofFile.type,
                         upsert: false
                     });
 
-                if (!uploadError) {
-                    const { data: publicData } = supabase.storage.from('product-images').getPublicUrl(fileName);
-                    proofUrl = publicData.publicUrl;
+                if (uploadError) {
+                    throw new Error('Failed to upload transfer proof image: ' + uploadError.message);
                 }
+                proofPath = `payment-proofs/${fileName}`;
             }
 
             // ─────────────────────────────────────────────────────────────────
-            // 3. ATOMIC ORDER CREATION IN SUPABASE
+            // 3. AUTHORITATIVE SERVER-SIDE ORDER CREATION (RPC)
             // ─────────────────────────────────────────────────────────────────
-            const { data: orderData, error: orderError } = await supabase
-                .from('orders')
-                .insert([{
-                    customer_name: name.slice(0, 150),
-                    email: email.slice(0, 150),
-                    address: (fullAddress + (proofUrl ? ` [Proof: ${proofUrl}]` : '')).slice(0, 1000),
-                    total_price: parseFloat(authoritativeGrandTotal.toFixed(2))
-                }])
-                .select()
-                .single();
+            const { data: rpcResult, error: rpcError } = await supabase.rpc('create_order', {
+                p_customer_name: name.slice(0, 150),
+                p_email: email.slice(0, 150),
+                p_phone: phone.slice(0, 40),
+                p_governorate: govName.slice(0, 80),
+                p_address: rawAddress.slice(0, 350),
+                p_payment_method: paymentMethod.slice(0, 40),
+                p_sender_phone: senderPhone.slice(0, 40),
+                p_proof_path: proofPath,
+                p_items: validItems
+            });
 
-            if (orderError) throw orderError;
-
-            // ─────────────────────────────────────────────────────────────────
-            // 4. SAVE VERIFIED ORDER ITEMS (WITH SIZE & COLOR)
-            // ─────────────────────────────────────────────────────────────────
-            const dbOrderItemsWithVariants = verifiedOrderItems.map(item => ({
-                order_id: orderData.id,
-                product_id: item.product_id,
-                quantity: item.quantity,
-                price: item.price,
-                size: item.size || 'Standard',
-                color: item.color || 'Standard'
-            }));
-
-            let { error: itemsError } = await supabase
-                .from('order_items')
-                .insert(dbOrderItemsWithVariants);
-
-            if (itemsError && itemsError.message && (itemsError.message.includes('size') || itemsError.message.includes('color') || itemsError.code === '42703')) {
-                // If columns size/color do not exist yet in Supabase, fallback to base columns
-                const dbOrderItemsBasic = verifiedOrderItems.map(item => ({
-                    order_id: orderData.id,
-                    product_id: item.product_id,
-                    quantity: item.quantity,
-                    price: item.price
-                }));
-                const fbRes = await supabase.from('order_items').insert(dbOrderItemsBasic);
-                if (fbRes.error) throw fbRes.error;
-            } else if (itemsError) {
-                throw itemsError;
+            if (rpcError) throw rpcError;
+            if (!rpcResult || !rpcResult.order_id) {
+                throw new Error("Order could not be confirmed by server.");
             }
 
+            const createdOrderId = rpcResult.order_id;
+            const authoritativeSubtotal = parseFloat(rpcResult.subtotal) || 0;
+            const authDiscountAmount = parseFloat(rpcResult.discount) || 0;
+            const authShippingCost = parseFloat(rpcResult.shipping) || 0;
+            const authoritativeGrandTotal = parseFloat(rpcResult.total_price) || 0;
+            const verifiedOrderItems = Array.isArray(rpcResult.items) ? rpcResult.items : [];
+            const verifiedTotalQty = verifiedOrderItems.reduce((acc, it) => acc + (parseInt(it.quantity, 10) || 1), 0);
+            let authDiscountLabelText = '';
+            if (verifiedTotalQty === 2) authDiscountLabelText = 'Bundle Offer (2 for 1200 EGP)';
+            else if (verifiedTotalQty === 3) authDiscountLabelText = 'Bundle Offer (3 for 1600 EGP)';
+            else if (verifiedTotalQty === 4) authDiscountLabelText = 'Bundle Offer (4 for 2000 EGP)';
+            else if (verifiedTotalQty > 4) authDiscountLabelText = `Bundle Offer (${verifiedTotalQty} items)`;
+
             // ─────────────────────────────────────────────────────────────────
-            // 5. SEND EMAIL NOTIFICATION (EmailJS)
+            // 4. SEND EMAIL NOTIFICATION (EmailJS)
             // ─────────────────────────────────────────────────────────────────
-            let itemsString = verifiedOrderItems.map(item => `${item.quantity}x ${item.product_name} (Size: ${item.size}${item.color ? ', Color: ' + item.color : ''}) - EGP ${item.price.toFixed(2)}`).join('\n');
+            let itemsString = verifiedOrderItems.map(item => `${item.quantity}x ${item.product_name} (Size: ${item.size}${item.color ? ', Color: ' + item.color : ''}) - EGP ${parseFloat(item.price).toFixed(2)}`).join('\n');
             itemsString += `\n\nSubtotal: EGP ${authoritativeSubtotal.toFixed(2)}`;
             if (authDiscountAmount > 0) {
                 itemsString += `\n${authDiscountLabelText}: -EGP ${authDiscountAmount.toFixed(2)}`;
@@ -500,7 +432,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             let paymentNote = `Payment Method: ${paymentMethod}`;
             if (senderPhone) paymentNote += `\nTransferred From: ${senderPhone}`;
-            if (proofUrl) paymentNote += `\nTransfer Proof: ${proofUrl}`;
+            if (proofPath) paymentNote += `\nTransfer Proof Stored Privately: ${proofPath}`;
 
             const templateParams = {
                 to_name: "DROGLA Admin",
@@ -509,7 +441,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 address: `${govName} - ${rawAddress}`,
                 order_total: authoritativeGrandTotal.toFixed(2),
                 order_items: itemsString,
-                order_id: orderData.id,
+                order_id: createdOrderId,
                 payment_info: paymentNote
             };
 
@@ -524,14 +456,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             // ─────────────────────────────────────────────────────────────────
-            // 6. DOM XSS-SAFE CONFIRMATION SCREEN
+            // 5. DOM XSS-SAFE CONFIRMATION SCREEN
             // ─────────────────────────────────────────────────────────────────
             const checkoutContainer = document.querySelector('.checkout-form');
             if (checkoutContainer) {
                 checkoutContainer.innerHTML = `
                     <div style="text-align: center; padding: 40px;">
                         <h2 style="font-family: 'Cormorant Garamond', serif; font-size: 2.5rem; color: var(--clr-accent); margin-bottom: 20px;">Order Confirmed!</h2>
-                        <p style="color: var(--text-muted); font-size: 0.85rem; line-height: 2;">Thank you <strong>${escapeHtml(name)}</strong>. Your order has been placed successfully and will be processed soon.<br>Your Order ID is <strong>#${escapeHtml(orderData.id)}</strong></p>
+                        <p style="color: var(--text-muted); font-size: 0.85rem; line-height: 2;">Thank you <strong>${escapeHtml(name)}</strong>. Your order has been placed successfully and will be processed soon.<br>Your Order ID is <strong>#${escapeHtml(createdOrderId)}</strong></p>
                         <a href="/shop" class="submit-btn" style="display: inline-block; width: auto; margin-top: 30px; text-decoration: none;">Continue Shopping</a>
                     </div>
                 `;
