@@ -243,10 +243,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                             label: String(s.label || s.size || '').trim(),
                             price: parseFloat(s.price) || numPrice,
                             stock: s.stock !== undefined ? parseInt(s.stock, 10) : 10,
-                            colors: Array.isArray(s.colors) ? s.colors.map(c => String(c).trim()) : []
+                            colors: Array.isArray(s.colors) ? s.colors.map(c => String(c).trim()) : [],
+                            colorStock: (s.colorStock && typeof s.colorStock === 'object') ? s.colorStock : null
                         };
                     }
-                    return { label: String(s).trim(), price: numPrice, stock: 10, colors: [] };
+                    return { label: String(s).trim(), price: numPrice, stock: 10, colors: [], colorStock: null };
                 }).filter(s => s.label);
             }
         }
@@ -329,6 +330,26 @@ document.addEventListener('DOMContentLoaded', async () => {
             try { variantImgs = JSON.parse(variantImgs); } catch (e) { variantImgs = {}; }
         }
 
+        // Helper: resolve exact stock for a (size, color) pair
+        function getVariantStock(sz, colorName) {
+            if (!sz) return 0;
+            if (colorName) {
+                if (sz.colorStock && typeof sz.colorStock === 'object') {
+                    const matchKey = Object.keys(sz.colorStock).find(k => k.toLowerCase() === colorName.toLowerCase());
+                    if (matchKey !== undefined) {
+                        return Math.max(0, parseInt(sz.colorStock[matchKey], 10) || 0);
+                    }
+                }
+                if (Array.isArray(product.variants)) {
+                    const variant = product.variants.find(v => v && String(v.color || '').toLowerCase() === colorName.toLowerCase());
+                    if (variant && variant.sizes && variant.sizes[sz.label] !== undefined) {
+                        return Math.max(0, parseInt(variant.sizes[sz.label], 10) || 0);
+                    }
+                }
+            }
+            return sz.stock !== undefined ? Math.max(0, parseInt(sz.stock, 10) || 0) : 10;
+        }
+
         // ── 5.3 Render Sizes ──
         function renderSizeButtons() {
             if (!sizeContainer) return;
@@ -346,12 +367,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                     isColorAvailable = sz.colors.some(c => c.toLowerCase() === selectedColor.toLowerCase());
                 }
 
-                const isOutOfStock = sz.stock !== undefined && sz.stock <= 0;
+                const variantStock = getVariantStock(sz, selectedColor);
+                const isOutOfStock = variantStock <= 0;
 
                 if (isOutOfStock || !isColorAvailable) {
                     btn.disabled = true;
                     btn.classList.add('sold-out');
-                    btn.title = isOutOfStock ? 'Sold Out' : `Not available in ${selectedColor}`;
+                    btn.title = isOutOfStock ? (selectedColor ? `Sold Out in ${selectedColor}` : 'Sold Out') : `Not available in ${selectedColor}`;
                     if (selectedSize === sz.label) {
                         selectedSize = null;
                         if (sizeBadge) sizeBadge.textContent = 'SELECT SIZE';
@@ -360,13 +382,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                 } else {
                     if (selectedSize === sz.label) {
                         btn.classList.add('active');
+                        if (sizeBadge) sizeBadge.textContent = variantStock <= 5 ? `${sz.label} SIZE · ${variantStock} LEFT` : `${sz.label} SIZE`;
                     }
                     btn.onclick = () => {
                         sizeContainer.querySelectorAll('.mavin-size-box').forEach(b => b.classList.remove('active'));
                         btn.classList.add('active');
                         selectedSize = sz.label;
                         activePrice = sz.price || numPrice;
-                        if (sizeBadge) sizeBadge.textContent = `${sz.label} SIZE`;
+                        if (sizeBadge) sizeBadge.textContent = variantStock <= 5 ? `${sz.label} SIZE · ${variantStock} LEFT` : `${sz.label} SIZE`;
                         updateCartButtonState();
                     };
                 }
@@ -758,6 +781,18 @@ document.addEventListener('DOMContentLoaded', async () => {
                          && item.size  === selectedSize
                          && item.color === selectedColor
                 );
+                const selectedSzObj = parsedSizes.find(s => s.label === selectedSize);
+                const maxStock = getVariantStock(selectedSzObj, selectedColor);
+                const currentQty = existing ? (parseInt(existing.quantity, 10) || 0) : 0;
+                if (currentQty >= maxStock) {
+                    if (errorMsg) {
+                        errorMsg.textContent = maxStock > 0
+                            ? `الحد الأقصى المتاح لهذا المقاس واللون هو ${maxStock} قطعة (Only ${maxStock} available in this color & size)`
+                            : 'نفذت الكمية لهذا المقاس واللون (Sold out in this color & size)';
+                        errorMsg.style.display = 'block';
+                    }
+                    return;
+                }
                 const cartImg = (variantImgs && selectedColor && variantImgs[selectedColor]) ? variantImgs[selectedColor] : firstImage;
                 if (existing) {
                     existing.quantity += 1;

@@ -342,24 +342,31 @@
           </div>
         </div>
 
-        <!-- Sizes & Stock Section -->
+        <!-- Available Colors Section -->
         <div class="fg" style="border-top: 1px solid var(--border-color); padding-top: 1rem; margin-top: 1rem;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
-            <span class="opt-lbl">Sizes, Prices &amp; Stock Quantities</span>
+          <span class="opt-lbl">Available Colors / Colorways (الألوان المتاحة)</span>
+          <div class="color-admin-rows" id="m-color-rows"></div>
+          <button type="button" class="btn btn-ghost btn-sm" id="add-color-btn" style="margin-top:.6rem">+ Add Color</button>
+        </div>
+
+        <!-- Sizes & Stock Section -->
+        <div class="fg" style="border-top: 1px solid var(--border-color); padding-top: 1rem;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
+            <span class="opt-lbl">Sizes, Prices &amp; Stock per Color (المقاسات وكمية كل لون)</span>
             <div style="display:flex; gap:0.4rem;">
               <button type="button" class="btn btn-ghost btn-sm" id="preset-sizes-btn" style="font-size:0.6rem;">⚡ Preset S–XXL</button>
               <button type="button" class="btn btn-ghost btn-sm" id="preset-pants-btn" style="font-size:0.6rem;">⚡ Preset 30–36</button>
             </div>
           </div>
+          <div class="size-rows-header" id="m-size-rows-header">
+            <span>#</span>
+            <span>Size</span>
+            <span>Price (EGP)</span>
+            <span>Total Stock</span>
+            <span></span>
+          </div>
           <div class="size-rows" id="m-size-rows"></div>
           <button type="button" class="btn btn-ghost btn-sm" id="add-size-btn" style="margin-top:.6rem">+ Add Custom Size</button>
-        </div>
-
-        <!-- Available Colors Section -->
-        <div class="fg" style="border-top: 1px solid var(--border-color); padding-top: 1rem;">
-          <span class="opt-lbl">Available Colors / Colorways (الألوان المتاحة)</span>
-          <div class="color-admin-rows" id="m-color-rows"></div>
-          <button type="button" class="btn btn-ghost btn-sm" id="add-color-btn" style="margin-top:.6rem">+ Add Color</button>
         </div>
 
         <!-- Product Images & Video Upload Section -->

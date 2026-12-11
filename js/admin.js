@@ -318,15 +318,21 @@ async function renderOverview() {
   const totalOrdersCount = allOrders.length;
   const totalRevenue = allOrders.reduce((acc, o) => acc + (parseFloat(o.total_price || o.total) || 0), 0);
   
-  // Calculate total units in stock across all sizes
+  // Calculate total units in stock across all sizes (respecting per-color quantities)
   let totalStockCount = 0;
   allProducts.forEach(p => {
     if (p.sizes && Array.isArray(p.sizes)) {
-      p.sizes.forEach(s => totalStockCount += (parseInt(s.stock) || 0));
+      p.sizes.forEach(s => {
+        if (s.colorStock && typeof s.colorStock === 'object' && Object.keys(s.colorStock).length > 0) {
+          Object.values(s.colorStock).forEach(q => totalStockCount += (parseInt(q, 10) || 0));
+        } else {
+          totalStockCount += (parseInt(s.stock, 10) || 0);
+        }
+      });
     } else if (p.variants && Array.isArray(p.variants)) {
       p.variants.forEach(v => {
         if (v.sizes) {
-          Object.values(v.sizes).forEach(qty => totalStockCount += (parseInt(qty) || 0));
+          Object.values(v.sizes).forEach(qty => totalStockCount += (parseInt(qty, 10) || 0));
         }
       });
     } else {
@@ -435,7 +441,7 @@ async function renderProducts() {
       ? `<video src="${firstMedia}" style="width:48px;height:58px;object-fit:cover;border-radius:4px;" muted loop autoplay></video>`
       : `<img src="${firstMedia}" alt="${escapeHtml(p.name)}" style="width:48px;height:58px;object-fit:cover;border-radius:4px;background:var(--bg-secondary)"/>`;
 
-    // Sizes badges & inline stock adjusters
+    // Sizes badges & inline stock adjusters (per-size + per-color when available)
     let sizes = p.sizes;
     if (!sizes || !Array.isArray(sizes) || sizes.length === 0) {
       if (p.size) {
@@ -445,18 +451,74 @@ async function renderProducts() {
       }
     }
 
-    const stockBadges = sizes.map((sz, si) => `
-      <div style="display:flex;align-items:center;gap:.4rem;margin-bottom:.3rem">
-        <span style="font-size:.72rem;font-weight:700;min-width:32px">${escapeHtml(sz.label)}</span>
-        <div class="qty-inline-wrap">
-          <button type="button" class="qty-inline-btn" onclick="adjustStock('${p.id}', ${si}, -1)">−</button>
-          <input class="qty-inline-val" type="number" value="${sz.stock !== undefined ? sz.stock : 0}" min="0"
-            onchange="setStockDirect('${p.id}', ${si}, this.value)"/>
-          <button type="button" class="qty-inline-btn" onclick="adjustStock('${p.id}', ${si}, 1)">+</button>
+    const colorHexMap = {};
+    if (Array.isArray(p.colors)) {
+      p.colors.forEach(c => {
+        if (c && c.name) colorHexMap[String(c.name).toLowerCase()] = c.hex || '#111010';
+      });
+    }
+    if (Array.isArray(p.variants)) {
+      p.variants.forEach(v => {
+        if (v && v.color && !colorHexMap[String(v.color).toLowerCase()]) {
+          colorHexMap[String(v.color).toLowerCase()] = v.hex || '#111010';
+        }
+      });
+    }
+
+    const stockBadges = sizes.map((sz, si) => {
+      let cStock = (sz.colorStock && typeof sz.colorStock === 'object') ? sz.colorStock : null;
+      if ((!cStock || Object.keys(cStock).length === 0) && Array.isArray(p.variants) && p.variants.length > 0) {
+        const derived = {};
+        p.variants.forEach(v => {
+          if (v && v.color && v.sizes && v.sizes[sz.label] !== undefined) {
+            derived[v.color] = parseInt(v.sizes[sz.label], 10) || 0;
+          }
+        });
+        if (Object.keys(derived).length > 0) cStock = derived;
+      }
+
+      const colorEntries = cStock ? Object.entries(cStock) : [];
+      if (colorEntries.length > 0) {
+        const sizeTotal = colorEntries.reduce((sum, [, q]) => sum + (parseInt(q, 10) || 0), 0);
+        const colorControlsHtml = colorEntries.map(([cName, cQty]) => {
+          const encColor = encodeURIComponent(cName);
+          const hex = colorHexMap[cName.toLowerCase()] || '#111010';
+          return `
+            <div class="tbl-color-stock-item">
+              <span class="tbl-color-dot" style="background:${hex}"></span>
+              <span>${escapeHtml(cName)}:</span>
+              <button type="button" class="qty-inline-btn" onclick="adjustColorStock('${p.id}', ${si}, '${encColor}', -1)">−</button>
+              <input class="tbl-color-qty-input" type="number" value="${parseInt(cQty, 10) || 0}" min="0"
+                onchange="setColorStockDirect('${p.id}', ${si}, '${encColor}', this.value)"/>
+              <button type="button" class="qty-inline-btn" onclick="adjustColorStock('${p.id}', ${si}, '${encColor}', 1)">+</button>
+            </div>
+          `;
+        }).join('');
+        return `
+          <div style="margin-bottom:.35rem">
+            <div style="display:flex;align-items:center;gap:.4rem;">
+              <span style="font-size:.72rem;font-weight:700;min-width:32px">${escapeHtml(sz.label)}</span>
+              <span class="tag" style="font-size:.66rem;font-weight:700;">Total: ${sizeTotal}</span>
+              <span style="font-size:.68rem;color:var(--text-muted)">${parseFloat(sz.price || p.price || 0).toFixed(0)} EGP</span>
+            </div>
+            <div class="tbl-color-stock-list">${colorControlsHtml}</div>
+          </div>
+        `;
+      }
+
+      return `
+        <div style="display:flex;align-items:center;gap:.4rem;margin-bottom:.3rem">
+          <span style="font-size:.72rem;font-weight:700;min-width:32px">${escapeHtml(sz.label)}</span>
+          <div class="qty-inline-wrap">
+            <button type="button" class="qty-inline-btn" onclick="adjustStock('${p.id}', ${si}, -1)">−</button>
+            <input class="qty-inline-val" type="number" value="${sz.stock !== undefined ? sz.stock : 0}" min="0"
+              onchange="setStockDirect('${p.id}', ${si}, this.value)"/>
+            <button type="button" class="qty-inline-btn" onclick="adjustStock('${p.id}', ${si}, 1)">+</button>
+          </div>
+          <span style="font-size:.68rem;color:var(--text-muted)">${parseFloat(sz.price || p.price || 0).toFixed(0)} EGP</span>
         </div>
-        <span style="font-size:.68rem;color:var(--text-muted)">${parseFloat(p.price || 0).toFixed(0)} EGP</span>
-      </div>
-    `).join('');
+      `;
+    }).join('');
 
     const fitType = p.fit_type || 'Oversized';
     const priceFormatted = parseFloat(p.price || 0).toFixed(2);
@@ -543,7 +605,7 @@ window.setStockDirect = async function (pid, sizeIdx, val) {
     }
 
     if (!sizes[sizeIdx]) return;
-    sizes[sizeIdx].stock = Math.max(0, parseInt(val) || 0);
+    sizes[sizeIdx].stock = Math.max(0, parseInt(val, 10) || 0);
 
     const { error } = await supabase.from('products').update({ sizes }).eq('id', pid);
     if (error) throw error;
@@ -552,6 +614,74 @@ window.setStockDirect = async function (pid, sizeIdx, val) {
     toast(`Stock set: ${p.name} (${sizes[sizeIdx].label}) → ${sizes[sizeIdx].stock}`, 'info');
   } catch (e) {
     toast('Stock set failed: ' + e.message, 'error');
+  }
+};
+
+function syncColorStockUpdate(p, sizeIdx, colorName, nextQty) {
+  const sizes = p.sizes;
+  if (!sizes || !sizes[sizeIdx]) return null;
+  const sz = sizes[sizeIdx];
+  if (!sz.colorStock || typeof sz.colorStock !== 'object') {
+    sz.colorStock = {};
+    if (Array.isArray(p.variants)) {
+      p.variants.forEach(v => {
+        if (v && v.color && v.sizes && v.sizes[sz.label] !== undefined) {
+          sz.colorStock[v.color] = parseInt(v.sizes[sz.label], 10) || 0;
+        }
+      });
+    }
+  }
+  sz.colorStock[colorName] = Math.max(0, parseInt(nextQty, 10) || 0);
+  sz.stock = Object.values(sz.colorStock).reduce((sum, q) => sum + (parseInt(q, 10) || 0), 0);
+
+  let variants = Array.isArray(p.variants) ? p.variants : [];
+  const variant = variants.find(v => v && String(v.color).toLowerCase() === colorName.toLowerCase());
+  if (variant) {
+    if (!variant.sizes || typeof variant.sizes !== 'object') variant.sizes = {};
+    variant.sizes[sz.label] = sz.colorStock[colorName];
+  }
+  return { sizes, variants, colorQty: sz.colorStock[colorName] };
+}
+
+window.adjustColorStock = async function (pid, sizeIdx, encodedColor, delta) {
+  try {
+    const p = allProducts.find(x => String(x.id) === String(pid));
+    if (!p || !Array.isArray(p.sizes) || !p.sizes[sizeIdx]) return;
+    const colorName = decodeURIComponent(encodedColor);
+    const sz = p.sizes[sizeIdx];
+    const current = (sz.colorStock && sz.colorStock[colorName] !== undefined)
+      ? (parseInt(sz.colorStock[colorName], 10) || 0)
+      : (parseInt(sz.stock, 10) || 0);
+    const synced = syncColorStockUpdate(p, sizeIdx, colorName, Math.max(0, current + delta));
+    if (!synced) return;
+
+    const updatePayload = Array.isArray(p.variants) ? { sizes: synced.sizes, variants: synced.variants } : { sizes: synced.sizes };
+    const { error } = await supabase.from('products').update(updatePayload).eq('id', pid);
+    if (error) throw error;
+
+    renderProducts();
+    toast(`Stock updated: ${p.name} (${sz.label} · ${colorName}) → ${synced.colorQty}`, 'success');
+  } catch (e) {
+    toast('Color stock update failed: ' + e.message, 'error');
+  }
+};
+
+window.setColorStockDirect = async function (pid, sizeIdx, encodedColor, val) {
+  try {
+    const p = allProducts.find(x => String(x.id) === String(pid));
+    if (!p || !Array.isArray(p.sizes) || !p.sizes[sizeIdx]) return;
+    const colorName = decodeURIComponent(encodedColor);
+    const synced = syncColorStockUpdate(p, sizeIdx, colorName, val);
+    if (!synced) return;
+
+    const updatePayload = Array.isArray(p.variants) ? { sizes: synced.sizes, variants: synced.variants } : { sizes: synced.sizes };
+    const { error } = await supabase.from('products').update(updatePayload).eq('id', pid);
+    if (error) throw error;
+
+    renderProducts();
+    toast(`Stock set: ${p.name} (${p.sizes[sizeIdx].label} · ${colorName}) → ${synced.colorQty}`, 'info');
+  } catch (e) {
+    toast('Color stock set failed: ' + e.message, 'error');
   }
 };
 
@@ -700,27 +830,7 @@ window.openEditProduct = async function (pid) {
   setToggleVal('m-bestseller-toggle', p ? !!p.is_bestseller : false);
   setToggleVal('m-active-toggle', p ? p.active !== false : true);
 
-  // Sizes rows
-  let sizes = p ? p.sizes : null;
-  if (typeof sizes === 'string' && sizes.trim()) {
-    try { sizes = JSON.parse(sizes); } catch(e) { sizes = null; }
-  }
-  if (!sizes || !Array.isArray(sizes) || sizes.length === 0) {
-    if (p && p.size) {
-      sizes = String(p.size).split(',').map(s => ({ label: s.trim(), price: p.price || 650, stock: 10, colors: [] })).filter(s => s.label);
-    } else {
-      sizes = [
-        { label: 'S', price: p ? p.price : 650, stock: 10, colors: [] },
-        { label: 'M', price: p ? p.price : 650, stock: 15, colors: [] },
-        { label: 'L', price: p ? p.price : 650, stock: 15, colors: [] },
-        { label: 'XL', price: p ? p.price : 650, stock: 10, colors: [] },
-        { label: 'XXL', price: p ? p.price : 650, stock: 5, colors: [] }
-      ];
-    }
-  }
-  renderSizeRows(sizes);
-
-  // Colors rows — ultra-defensive parser to handle raw objects, JSON strings, arrays, or corrupted legacy text
+  // Colors rows first so size rows can render per-color quantity inputs immediately
   function extractCleanColors(prod) {
     if (!prod) return [];
     let list = [];
@@ -748,7 +858,6 @@ window.openEditProduct = async function (pid) {
           const cleaned = sanitizeItem(colorName, colorHex);
           if (cleaned) list.push(cleaned);
         } else if (typeof item === 'string') {
-          // If stringified JSON object
           try {
             const parsed = JSON.parse(item);
             if (typeof parsed === 'object' && parsed !== null) {
@@ -766,7 +875,6 @@ window.openEditProduct = async function (pid) {
       });
     } else if (typeof raw === 'string' && raw.trim()) {
       const str = raw.trim();
-      // Check if it's a JSON array or object string
       if (str.startsWith('[') || str.startsWith('{')) {
         try {
           const parsed = JSON.parse(str);
@@ -785,7 +893,6 @@ window.openEditProduct = async function (pid) {
             if (cleaned) list.push(cleaned);
           }
         } catch {
-          // If JSON parse fails due to corruption, extract using regex
           const nameMatches = str.match(/"name"\s*:\s*"([^"]+)"/gi);
           const hexMatches = str.match(/"hex"\s*:\s*"([^"]+)"/gi);
           if (nameMatches && nameMatches.length > 0) {
@@ -802,7 +909,6 @@ window.openEditProduct = async function (pid) {
         }
       }
 
-      // If still empty, split by comma (standard plain text format)
       if (list.length === 0) {
         str.split(',').forEach(part => {
           const cleaned = sanitizeItem(part, '#111010');
@@ -811,7 +917,6 @@ window.openEditProduct = async function (pid) {
       }
     }
 
-    // Fallback to variants if list is empty
     if (list.length === 0 && Array.isArray(prod.variants)) {
       prod.variants.forEach(v => {
         if (v && (v.color || v.name)) {
@@ -821,7 +926,6 @@ window.openEditProduct = async function (pid) {
       });
     }
 
-    // Deduplicate by lowercase name
     const seen = new Set();
     return list.filter(c => {
       const key = c.name.toLowerCase();
@@ -834,8 +938,41 @@ window.openEditProduct = async function (pid) {
   const colorsList = extractCleanColors(p);
   renderColorRows(colorsList);
 
-  // Update size chips AFTER colors are rendered in DOM
-  updateSizeColorCheckboxes();
+  // Sizes rows (hydrated with per-color stock from sz.colorStock or p.variants)
+  let sizes = p ? p.sizes : null;
+  if (typeof sizes === 'string' && sizes.trim()) {
+    try { sizes = JSON.parse(sizes); } catch(e) { sizes = null; }
+  }
+  if (!sizes || !Array.isArray(sizes) || sizes.length === 0) {
+    if (p && p.size) {
+      sizes = String(p.size).split(',').map(s => ({ label: s.trim(), price: p.price || 650, stock: 10, colors: [] })).filter(s => s.label);
+    } else {
+      sizes = [
+        { label: 'S', price: p ? p.price : 650, stock: 10, colors: [] },
+        { label: 'M', price: p ? p.price : 650, stock: 15, colors: [] },
+        { label: 'L', price: p ? p.price : 650, stock: 15, colors: [] },
+        { label: 'XL', price: p ? p.price : 650, stock: 10, colors: [] },
+        { label: 'XXL', price: p ? p.price : 650, stock: 5, colors: [] }
+      ];
+    }
+  }
+  if (p && Array.isArray(p.variants) && p.variants.length > 0) {
+    sizes = sizes.map(sz => {
+      if (sz.colorStock && typeof sz.colorStock === 'object' && Object.keys(sz.colorStock).length > 0) {
+        return sz;
+      }
+      const derivedColorStock = {};
+      p.variants.forEach(v => {
+        if (v && v.color && v.sizes && v.sizes[sz.label] !== undefined) {
+          derivedColorStock[v.color] = parseInt(v.sizes[sz.label], 10) || 0;
+        }
+      });
+      return Object.keys(derivedColorStock).length > 0
+        ? { ...sz, colorStock: derivedColorStock }
+        : sz;
+    });
+  }
+  renderSizeRows(sizes);
 
   // Variant images mapping
   renderVariantImageInputs(p ? (p.variant_images || p.variantImages) : null, colorsList);
@@ -856,38 +993,106 @@ document.getElementById('m-price').addEventListener('input', (e) => {
   }
 });
 
-// ── Size Rows Management ──
+// ── Size Rows Management (with Per-Color Stock Quantities) ──
+let nextColorRowSeq = 1;
+
+function getColorRowsWithIds() {
+  const rows = document.querySelectorAll('#m-color-rows .color-admin-row');
+  return Array.from(rows).map(row => {
+    if (!row.dataset.cid) row.dataset.cid = 'cid_' + (nextColorRowSeq++);
+    const hexVal = row.querySelector('[data-field="hex"]')?.value || '#111010';
+    let nameVal = (row.querySelector('[data-field="name"]')?.value || '').trim();
+    nameVal = nameVal.replace(/[\[\]{}"'\\]/g, '').replace(/^(hex|name)\s*:\s*/i, '').trim();
+    return {
+      cid: row.dataset.cid,
+      hex: hexVal.startsWith('#') ? hexVal : '#' + hexVal,
+      name: nameVal
+    };
+  }).filter(c => c.name && c.name.toLowerCase() !== 'hex' && c.name.toLowerCase() !== 'name');
+}
+
+function recalcSizeRowTotal(row) {
+  const stockInput = row.querySelector('[data-field="stock"]');
+  if (!stockInput) return;
+  const cards = row.querySelectorAll('.size-color-qty-card');
+  if (cards.length === 0) {
+    stockInput.readOnly = false;
+    stockInput.title = 'Stock quantity for this size';
+    return;
+  }
+  let sum = 0;
+  cards.forEach(card => {
+    const cb = card.querySelector('.size-color-cb');
+    const qtyInput = card.querySelector('.size-color-qty-input');
+    const isChecked = cb ? cb.checked : true;
+    card.classList.toggle('active', isChecked);
+    card.classList.toggle('disabled', !isChecked);
+    if (qtyInput) qtyInput.disabled = !isChecked;
+    if (isChecked && qtyInput) {
+      sum += Math.max(0, parseInt(qtyInput.value, 10) || 0);
+    }
+  });
+  stockInput.value = sum;
+  stockInput.readOnly = true;
+  stockInput.title = 'Auto-summed from color quantities below';
+}
+
+function bindSizeRowColorEvents(row) {
+  row.querySelectorAll('.size-color-cb, .size-color-qty-input').forEach(el => {
+    el.addEventListener('input', () => recalcSizeRowTotal(row));
+    el.addEventListener('change', () => recalcSizeRowTotal(row));
+  });
+  recalcSizeRowTotal(row);
+}
+
+function buildColorPillsMarkup(colors, stateByCidOrName, fallbackStock) {
+  if (!colors || colors.length === 0) return '';
+  return `
+    <div class="size-color-pills">
+      <span class="size-color-pills-lbl">Stock per Color (كمية كل لون):</span>
+      <div class="size-color-pills-list">
+        ${colors.map(c => {
+          const st = stateByCidOrName(c);
+          const checked = st.checked;
+          const qty = st.qty !== undefined ? st.qty : (fallbackStock !== undefined ? fallbackStock : 10);
+          return `
+            <div class="size-color-qty-card ${checked ? 'active' : 'disabled'}" data-cid="${escapeHtml(c.cid)}" data-color="${escapeHtml(c.name)}">
+              <label class="size-color-toggle" title="Include ${escapeHtml(c.name)} in this size">
+                <input type="checkbox" class="size-color-cb" data-color="${escapeHtml(c.name)}" ${checked ? 'checked' : ''}/>
+                <span class="size-color-chip-dot" style="background:${c.hex || '#111010'}"></span>
+                <span class="size-color-chip-name">${escapeHtml(c.name)}</span>
+              </label>
+              <input type="number" class="size-color-qty-input" data-color-qty="${escapeHtml(c.name)}" min="0" value="${checked ? qty : 0}" ${checked ? '' : 'disabled'} title="Quantity for ${escapeHtml(c.name)}"/>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderSizeRows(sizes) {
   const wrap = document.getElementById('m-size-rows');
   wrap.innerHTML = '';
-  const colors = getColorRowsData();
+  const colors = getColorRowsWithIds();
 
   sizes.forEach((sz, i) => {
     const row = document.createElement('div');
     row.className = 'size-row';
 
-    // Build color checkboxes for this size
     const sizeColors = Array.isArray(sz.colors) ? sz.colors : [];
-    let colorCheckboxesHtml = '';
-    if (colors.length > 0) {
-      colorCheckboxesHtml = `
-        <div class="size-color-pills">
-          <span class="size-color-pills-lbl">Colors:</span>
-          <div class="size-color-pills-list">
-            ${colors.map(c => {
-              const checked = sizeColors.length === 0 || sizeColors.includes(c.name) ? 'checked' : '';
-              return `
-                <label class="size-color-chip" title="${escapeHtml(c.name)}">
-                  <input type="checkbox" data-color="${escapeHtml(c.name)}" ${checked} style="display:none"/>
-                  <span class="size-color-chip-dot" style="background:${c.hex || '#111010'}"></span>
-                  <span class="size-color-chip-name">${escapeHtml(c.name)}</span>
-                </label>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      `;
-    }
+    const cStockMap = (sz.colorStock && typeof sz.colorStock === 'object') ? sz.colorStock : {};
+    const cStockLookup = {};
+    Object.keys(cStockMap).forEach(k => { cStockLookup[k.toLowerCase()] = parseInt(cStockMap[k], 10) || 0; });
+
+    const colorCheckboxesHtml = buildColorPillsMarkup(colors, (c) => {
+      const checked = sizeColors.length === 0 || sizeColors.some(sc => sc.toLowerCase() === c.name.toLowerCase());
+      const hasSavedQty = cStockLookup.hasOwnProperty(c.name.toLowerCase());
+      const qty = hasSavedQty
+        ? cStockLookup[c.name.toLowerCase()]
+        : (checked ? (sz.stock !== undefined ? parseInt(sz.stock, 10) || 0 : 10) : 0);
+      return { checked, qty };
+    }, sz.stock);
 
     row.innerHTML = `
       <div class="size-row-top">
@@ -900,27 +1105,43 @@ function renderSizeRows(sizes) {
       ${colorCheckboxesHtml}
     `;
     wrap.appendChild(row);
+    bindSizeRowColorEvents(row);
   });
 }
 
 function getSizeRowsData() {
   const rows = document.querySelectorAll('#m-size-rows .size-row');
   return Array.from(rows).map(row => {
-    // Collect checked colors for this size
-    const colorCheckboxes = row.querySelectorAll('[data-color]');
+    const cards = row.querySelectorAll('.size-color-qty-card');
     let selectedColors = [];
-    if (colorCheckboxes.length > 0) {
-      colorCheckboxes.forEach(cb => {
-        if (cb.checked) selectedColors.push(cb.getAttribute('data-color'));
+    const colorStock = {};
+    let totalStock = parseInt(row.querySelector('[data-field="stock"]').value, 10) || 0;
+
+    if (cards.length > 0) {
+      let enabledCount = 0;
+      totalStock = 0;
+      cards.forEach(card => {
+        const cb = card.querySelector('.size-color-cb');
+        const qtyInput = card.querySelector('.size-color-qty-input');
+        const cName = card.getAttribute('data-color');
+        if (cb && cb.checked && cName) {
+          enabledCount++;
+          const q = Math.max(0, parseInt(qtyInput ? qtyInput.value : 0, 10) || 0);
+          selectedColors.push(cName);
+          colorStock[cName] = q;
+          totalStock += q;
+        }
       });
-      // If all are checked, store empty array (means all available = default)
-      if (selectedColors.length === colorCheckboxes.length) selectedColors = [];
+      // Preserve empty array convention when all colors are enabled (while keeping exact quantities in colorStock)
+      if (enabledCount === cards.length) selectedColors = [];
     }
+
     return {
       label: row.querySelector('[data-field="label"]').value.trim(),
       price: parseFloat(row.querySelector('[data-field="price"]').value) || parseFloat(document.getElementById('m-price').value) || 0,
-      stock: parseInt(row.querySelector('[data-field="stock"]').value) || 0,
-      colors: selectedColors
+      stock: totalStock,
+      colors: selectedColors,
+      colorStock: colorStock
     };
   }).filter(s => s.label);
 }
@@ -928,19 +1149,19 @@ function getSizeRowsData() {
 document.getElementById('add-size-btn').addEventListener('click', () => {
   const sizes = getSizeRowsData();
   const basePrice = parseFloat(document.getElementById('m-price').value) || 650;
-  sizes.push({ label: '', price: basePrice, stock: 10 });
+  sizes.push({ label: '', price: basePrice, stock: 10, colors: [], colorStock: {} });
   renderSizeRows(sizes);
 });
 
 document.getElementById('preset-sizes-btn').addEventListener('click', () => {
   const basePrice = parseFloat(document.getElementById('m-price').value) || 650;
-  const standard = ['S', 'M', 'L', 'XL', 'XXL'].map(l => ({ label: l, price: basePrice, stock: 10 }));
+  const standard = ['S', 'M', 'L', 'XL', 'XXL'].map(l => ({ label: l, price: basePrice, stock: 10, colors: [], colorStock: {} }));
   renderSizeRows(standard);
 });
 
 document.getElementById('preset-pants-btn').addEventListener('click', () => {
   const basePrice = parseFloat(document.getElementById('m-price').value) || 750;
-  const pants = ['30', '32', '34', '36', '38'].map(l => ({ label: l, price: basePrice, stock: 10 }));
+  const pants = ['30', '32', '34', '36', '38'].map(l => ({ label: l, price: basePrice, stock: 10, colors: [], colorStock: {} }));
   renderSizeRows(pants);
 });
 
@@ -948,12 +1169,13 @@ document.getElementById('preset-pants-btn').addEventListener('click', () => {
 function renderColorRows(colors) {
   const wrap = document.getElementById('m-color-rows');
   wrap.innerHTML = '';
-  colors.forEach((c, i) => {
+  colors.forEach((c) => {
     const row = document.createElement('div');
     row.className = 'color-admin-row';
+    row.dataset.cid = c.cid || ('cid_' + (nextColorRowSeq++));
     row.innerHTML = `
       <input type="color" value="${c.hex || '#111010'}" data-field="hex" title="Select color hex" oninput="updateSizeColorCheckboxes()"/>
-      <div class="fg" style="flex:1;"><input type="text" placeholder="Color Name (e.g. Washed Black)" value="${escapeHtml(c.name || '')}" data-field="name" oninput="updateSizeColorCheckboxes()"/></div>
+      <div class="fg" style="flex:1;"><input type="text" placeholder="Color Name (e.g. Washed Black)" value="${escapeHtml(c.name || '')}" data-field="name" oninput="updateSizeColorCheckboxes(); updateVariantInputsOnColorChange();"/></div>
       <button type="button" onclick="this.closest('.color-admin-row').remove(); updateVariantInputsOnColorChange(); updateSizeColorCheckboxes();" style="color:var(--red);background:none;border:none;font-size:1.1rem;cursor:pointer;padding:0.2rem">✕</button>
     `;
     wrap.appendChild(row);
@@ -961,25 +1183,28 @@ function renderColorRows(colors) {
 }
 
 function getColorRowsData() {
-  const rows = document.querySelectorAll('#m-color-rows .color-admin-row');
-  return Array.from(rows).map(row => {
-    const hexVal = row.querySelector('[data-field="hex"]')?.value || '#111010';
-    let nameVal = (row.querySelector('[data-field="name"]')?.value || '').trim();
-    // Clean any accidental JSON or corrupted fragments
-    nameVal = nameVal.replace(/[\[\]{}"'\\]/g, '').replace(/^(hex|name)\s*:\s*/i, '').trim();
-    return {
-      hex: hexVal.startsWith('#') ? hexVal : '#' + hexVal,
-      name: nameVal
-    };
-  }).filter(c => c.name && c.name.toLowerCase() !== 'hex' && c.name.toLowerCase() !== 'name');
+  return getColorRowsWithIds().map(({ hex, name }) => ({ hex, name }));
 }
 
 document.getElementById('add-color-btn').addEventListener('click', () => {
-  const colors = getColorRowsData();
-  colors.push({ hex: '#111010', name: '' });
-  renderColorRows(colors);
-  updateVariantInputsOnColorChange();
-  updateSizeColorCheckboxes();
+  const colors = getColorRowsWithIds();
+  colors.push({ cid: 'cid_' + (nextColorRowSeq++), hex: '#111010', name: '' });
+  const wrap = document.getElementById('m-color-rows');
+  const lastEmpty = Array.from(wrap.querySelectorAll('.color-admin-row')).filter(r => !r.querySelector('[data-field="name"]').value.trim());
+  if (lastEmpty.length > 0) {
+    lastEmpty[0].querySelector('[data-field="name"]').focus();
+    return;
+  }
+  const row = document.createElement('div');
+  row.className = 'color-admin-row';
+  row.dataset.cid = 'cid_' + (nextColorRowSeq++);
+  row.innerHTML = `
+    <input type="color" value="#111010" data-field="hex" title="Select color hex" oninput="updateSizeColorCheckboxes()"/>
+    <div class="fg" style="flex:1;"><input type="text" placeholder="Color Name (e.g. Washed Black)" value="" data-field="name" oninput="updateSizeColorCheckboxes(); updateVariantInputsOnColorChange();"/></div>
+    <button type="button" onclick="this.closest('.color-admin-row').remove(); updateVariantInputsOnColorChange(); updateSizeColorCheckboxes();" style="color:var(--red);background:none;border:none;font-size:1.1rem;cursor:pointer;padding:0.2rem">✕</button>
+  `;
+  wrap.appendChild(row);
+  row.querySelector('[data-field="name"]').focus();
 });
 
 function updateVariantInputsOnColorChange() {
@@ -987,44 +1212,43 @@ function updateVariantInputsOnColorChange() {
   renderVariantImageInputs(getVariantImagesData(), colors);
 }
 
-// ── Sync color checkboxes in size rows when colors change ──
+// ── Sync per-color quantity inputs in size rows when colors change ──
 function updateSizeColorCheckboxes() {
-  const colors = getColorRowsData();
+  const colors = getColorRowsWithIds();
   const sizeRows = document.querySelectorAll('#m-size-rows .size-row');
 
   sizeRows.forEach(row => {
-    // Read currently checked colors before re-render
-    const existingChecks = {};
-    row.querySelectorAll('[data-color]').forEach(cb => {
-      existingChecks[cb.getAttribute('data-color')] = cb.checked;
+    const existingByCid = {};
+    const existingByName = {};
+    row.querySelectorAll('.size-color-qty-card').forEach(card => {
+      const cid = card.getAttribute('data-cid');
+      const cname = (card.getAttribute('data-color') || '').toLowerCase();
+      const cb = card.querySelector('.size-color-cb');
+      const qtyInput = card.querySelector('.size-color-qty-input');
+      const state = {
+        checked: cb ? cb.checked : true,
+        qty: Math.max(0, parseInt(qtyInput ? qtyInput.value : 0, 10) || 0)
+      };
+      if (cid) existingByCid[cid] = state;
+      if (cname) existingByName[cname] = state;
     });
 
-    // Remove old pills section
     const oldPills = row.querySelector('.size-color-pills');
     if (oldPills) oldPills.remove();
 
-    if (colors.length === 0) return;
+    const rowStockVal = parseInt(row.querySelector('[data-field="stock"]')?.value, 10);
+    const defaultPerColor = !isNaN(rowStockVal) && Object.keys(existingByCid).length === 0 ? rowStockVal : 10;
 
-    // Build new pills
-    const pillsDiv = document.createElement('div');
-    pillsDiv.className = 'size-color-pills';
-    pillsDiv.innerHTML = `
-      <span class="size-color-pills-lbl">Colors:</span>
-      <div class="size-color-pills-list">
-        ${colors.map(c => {
-          // New colors default to checked; existing colors keep their state
-          const wasChecked = existingChecks.hasOwnProperty(c.name) ? existingChecks[c.name] : true;
-          return `
-            <label class="size-color-chip" title="${escapeHtml(c.name)}">
-              <input type="checkbox" data-color="${escapeHtml(c.name)}" ${wasChecked ? 'checked' : ''} style="display:none"/>
-              <span class="size-color-chip-dot" style="background:${c.hex || '#111010'}"></span>
-              <span class="size-color-chip-name">${escapeHtml(c.name)}</span>
-            </label>
-          `;
-        }).join('')}
-      </div>
-    `;
-    row.appendChild(pillsDiv);
+    if (colors.length > 0) {
+      const html = buildColorPillsMarkup(colors, (c) => {
+        if (existingByCid[c.cid]) return existingByCid[c.cid];
+        if (existingByName[c.name.toLowerCase()]) return existingByName[c.name.toLowerCase()];
+        return { checked: true, qty: defaultPerColor };
+      }, defaultPerColor);
+      row.insertAdjacentHTML('beforeend', html);
+    }
+
+    bindSizeRowColorEvents(row);
   });
 }
 
@@ -1249,14 +1473,18 @@ document.getElementById('save-product-btn').addEventListener('click', async () =
     hex: String(c.hex || '#111010').trim()
   })).filter(c => c.name);
 
-  // Format storefront-compatible variants (respects per-size color availability)
+  // Format storefront-compatible variants (with exact per-size + per-color quantities)
   const variants = cleanColors.map(c => {
     const sizeMap = {};
     sizes.forEach(s => {
-      // Only include this size for this color if the color is allowed for that size
       const allowedColors = (Array.isArray(s.colors) && s.colors.length > 0) ? s.colors : null;
-      if (!allowedColors || allowedColors.includes(c.name)) {
-        sizeMap[s.label] = s.stock || 10;
+      if (!allowedColors || allowedColors.some(ac => ac.toLowerCase() === c.name.toLowerCase())) {
+        let colorQty = s.stock !== undefined ? s.stock : 10;
+        if (s.colorStock && typeof s.colorStock === 'object') {
+          const matchKey = Object.keys(s.colorStock).find(k => k.toLowerCase() === c.name.toLowerCase());
+          if (matchKey !== undefined) colorQty = parseInt(s.colorStock[matchKey], 10) || 0;
+        }
+        sizeMap[s.label] = colorQty;
       }
     });
     return {
