@@ -270,17 +270,21 @@ BEGIN
         v_unit_price := GREATEST(0, COALESCE(v_product.price::NUMERIC, 0));
 
         -- Check if specific size has a custom authoritative price
-        IF v_product.sizes IS NOT NULL AND jsonb_typeof(v_product.sizes::JSONB) = 'array' THEN
-            FOR v_size_obj IN SELECT * FROM jsonb_array_elements(v_product.sizes::JSONB)
-            LOOP
-                IF LOWER(TRIM(COALESCE(v_size_obj->>'label', ''))) = LOWER(v_size_label)
-                   AND (v_size_obj->>'price') IS NOT NULL
-                   AND (v_size_obj->>'price') <> '' THEN
-                    v_unit_price := GREATEST(0, (v_size_obj->>'price')::NUMERIC);
-                    EXIT;
-                END IF;
-            END LOOP;
-        END IF;
+        BEGIN
+            IF v_product.sizes IS NOT NULL AND jsonb_typeof(v_product.sizes::JSONB) = 'array' THEN
+                FOR v_size_obj IN SELECT * FROM jsonb_array_elements(v_product.sizes::JSONB)
+                LOOP
+                    IF LOWER(TRIM(COALESCE(v_size_obj->>'label', ''))) = LOWER(v_size_label)
+                       AND (v_size_obj->>'price') IS NOT NULL
+                       AND (v_size_obj->>'price') <> '' THEN
+                        v_unit_price := GREATEST(0, (v_size_obj->>'price')::NUMERIC);
+                        EXIT;
+                    END IF;
+                END LOOP;
+            END IF;
+        EXCEPTION WHEN OTHERS THEN
+            NULL;
+        END;
 
         v_subtotal := v_subtotal + (v_unit_price * v_qty);
         v_total_qty := v_total_qty + v_qty;
@@ -358,27 +362,15 @@ BEGIN
 
     FOR v_item_row IN SELECT * FROM jsonb_array_elements(v_verified_items)
     LOOP
-        BEGIN
-            INSERT INTO public.order_items (order_id, product_id, quantity, price, size, color)
-            VALUES (
-                v_order_row.id,
-                (v_item_row->>'product_id')::BIGINT,
-                (v_item_row->>'quantity')::INTEGER,
-                (v_item_row->>'price')::NUMERIC,
-                v_item_row->>'size',
-                v_item_row->>'color'
-            );
-        EXCEPTION WHEN invalid_text_representation THEN
-            INSERT INTO public.order_items (order_id, product_id, quantity, price, size, color)
-            VALUES (
-                v_order_row.id,
-                (v_item_row->>'product_id')::UUID,
-                (v_item_row->>'quantity')::INTEGER,
-                (v_item_row->>'price')::NUMERIC,
-                v_item_row->>'size',
-                v_item_row->>'color'
-            );
-        END;
+        INSERT INTO public.order_items (order_id, product_id, quantity, price, size, color)
+        VALUES (
+            v_order_row.id,
+            (v_item_row->>'product_id')::UUID,
+            (v_item_row->>'quantity')::INTEGER,
+            (v_item_row->>'price')::NUMERIC,
+            v_item_row->>'size',
+            v_item_row->>'color'
+        );
     END LOOP;
 
     RETURN jsonb_build_object(
